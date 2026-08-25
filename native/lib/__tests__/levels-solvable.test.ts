@@ -1,8 +1,10 @@
 // Guards the level catalog: every level must be fillable — a subset of its
-// pieces (honoring rotation) exactly covers all free (non-obstacle) cells.
-// Reads the real level data via getLevelSpec/createLevelPieces, so a broken or
-// unsolvable level added later fails here. Levels may now carry obstacles and
-// decoy pieces, so this is subset-cover, not strict exact-cover of all pieces.
+// pieces (honoring rotation) exactly covers all free (non-obstacle) cells —
+// and fillable in SEVERAL distinct ways, since a board with one arrangement is
+// a search rather than a puzzle. Reads the real level data via
+// getLevelSpec/createLevelPieces, so a broken level added later fails here.
+// Levels may carry obstacles and decoy pieces, so this is subset-cover, not
+// strict exact-cover of all pieces.
 import {
   Piece, ShapeCells,
   createLevelPieces, getBoardSize, getLevelSpec, normalizeCells, rotateCellsClockwise,
@@ -27,21 +29,28 @@ function orientations(piece: Piece): ShapeCells[] {
 
 // Backtracking cover solver for an N x N board. Obstacle cells start occupied;
 // pieces may be left unused (decoys). Always fills the top-left-most free cell,
-// which bounds the search and guarantees a definitive yes/no.
-function isSolvable(pieces: Piece[], size: number, obstacles: ShapeCells = []): boolean {
+// which bounds the search. Counts DISTINCT solutions — deduped by the resulting
+// board partition, so swapping two identical pieces isn't a second solution —
+// and stops at `cap`, which keeps the search cheap for a healthy level.
+function countSolutions(
+  pieces: Piece[], size: number, obstacles: ShapeCells = [], cap = 1,
+): number {
   const occ = Array.from({ length: size }, () => Array<boolean>(size).fill(false));
   for (const [r, c] of obstacles) occ[r][c] = true;
   const oris = pieces.map(orientations);
   const used = Array<boolean>(pieces.length).fill(false);
+  const placed: number[][] = [];
+  const seen = new Set<string>();
 
   function firstEmpty(): [number, number] | null {
     for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) if (!occ[r][c]) return [r, c];
     return null;
   }
 
-  function solve(): boolean {
+  function walk(): void {
+    if (seen.size >= cap) return;
     const cell = firstEmpty();
-    if (!cell) return true;
+    if (!cell) { seen.add(placed.map(g => g.join('|')).sort().join('/')); return; }
     const [er, ec] = cell;
     for (let i = 0; i < pieces.length; i++) {
       if (used[i]) continue;
@@ -57,30 +66,38 @@ function isSolvable(pieces: Piece[], size: number, obstacles: ShapeCells = []): 
           if (!fits) continue;
           shape.forEach(([dr, dc]) => { occ[ar + dr][ac + dc] = true; });
           used[i] = true;
-          if (solve()) return true;
+          placed.push(shape.map(([dr, dc]) => (ar + dr) * size + (ac + dc)).sort((a, b) => a - b));
+          walk();
+          placed.pop();
           used[i] = false;
           shape.forEach(([dr, dc]) => { occ[ar + dr][ac + dc] = false; });
+          if (seen.size >= cap) return;
         }
       }
     }
-    return false;
   }
-  return solve();
+
+  walk();
+  return seen.size;
 }
 
 const levels = Array.from({ length: MAX_LEVEL }, (_, i) => i + 1);
 
-describe('every level can fill its free cells', () => {
-  test.each(levels)('level %i is solvable', (lvl) => {
+// The catalog is generated against much higher floors (see scripts/build-presets.js);
+// this is the backstop that a regeneration can't quietly reintroduce a board with
+// only one way to fill it.
+const MIN_SOLUTIONS = 4;
+
+describe('every level can be filled, several ways', () => {
+  test.each(levels)('level %i has at least %s distinct solutions', (lvl) => {
     const spec = getLevelSpec(lvl);
-    expect(isSolvable(createLevelPieces(lvl), getBoardSize(lvl), spec.obstacles ?? [])).toBe(true);
+    const found = countSolutions(createLevelPieces(lvl), getBoardSize(lvl), spec.obstacles ?? [], MIN_SOLUTIONS);
+    expect(found).toBeGreaterThanOrEqual(MIN_SOLUTIONS);
   });
 });
 
-// parMoves must be reachable: you can never fill the board in fewer placements
-// than there are solution pieces, so par should cover the free area with the
-// smallest sensible pieces. Guard the cheap invariant that par is positive and
-// no larger than the piece count offered.
+// parMoves is the 3-star threshold — the placements a clean solve takes. Guard
+// the cheap invariant that it is positive and no larger than the tray.
 describe('parMoves is sane', () => {
   test.each(levels)('level %i par is within [1, pieceCount]', (lvl) => {
     const spec = getLevelSpec(lvl);
@@ -99,6 +116,6 @@ describe('solver rejects impossible tilings', () => {
   test('bar + three squares is not solvable', () => {
     const bar = piece([[0, 0], [0, 1], [0, 2], [0, 3]]);
     const sq = () => piece([[0, 0], [0, 1], [1, 0], [1, 1]]);
-    expect(isSolvable([bar, sq(), sq(), sq()], 4)).toBe(false);
+    expect(countSolutions([bar, sq(), sq(), sq()], 4)).toBe(0);
   });
 });

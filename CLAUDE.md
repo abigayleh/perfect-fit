@@ -42,15 +42,19 @@ Do not write code until this process is complete.
 The Expo app lives in `native/`. Run `cd native && npm test` (jest-expo, node env).
 The suite in `native/lib/__tests__/` solver-verifies every level from the real
 `getLevelSpec`/`createLevelPieces` data — a subset of each level's pieces (honoring
-rotation) must exactly cover all free (non-obstacle) cells. Run it before any release.
+rotation) must exactly cover all free (non-obstacle) cells, in at least `MIN_SOLUTIONS`
+distinct ways. Run it before any release.
 100 levels: 4x4 = 1-7, 5x5 = 8-39, 6x6 = 40-75, 7x7 = 76-100 (see `getBoardSize`).
 Levels are `LevelSpec`s in `native/lib/level-presets.ts` (`LEVEL_SPECS`): `pieces` may
 include **decoys** (more than needed — win is board-full, not tray-empty), `obstacles`
 are pre-filled blocked cells, `moveLimit` fails the level when exceeded, `parMoves` is
-the 3-star threshold. Mechanics layer in over the run: rotation → obstacles → decoys →
-frequent move limits (from L32). The whole catalog is generated + solver-verified by
-`native/scripts/build-presets.js` (seeded, idempotent — rerun to regenerate); tune the
-schedule in its `classify`/`buildLevel`. Par-based stars are persisted per-level in
+the 3-star threshold. The catalog is tuned for flow, not challenge: every board must
+have many distinct solutions (`SOLUTION_FLOOR`), ~25-35% of each board is pre-filled
+with clustered obstacles to keep levels short, and ~85% of pieces are rotatable.
+Difficulty arrives as spikes — the `CHALLENGE` levels (every 10th) are the only ones
+with a move limit, i.e. the only failable ones. The whole catalog is generated +
+solver-verified by `native/scripts/build-presets.js` (seeded, idempotent — rerun to
+regenerate); tune the schedule in its `classify`/`buildLevel`. Par-based stars are persisted per-level in
 `native/lib/progress.ts` (`recordStars`/`getStars`); `MAX_LEVEL` is there too.
 
 Drag/drop hover+placement geometry is pure in `native/lib/drag-geometry.ts` (`computeAnchor`,

@@ -1,10 +1,16 @@
 // Generates native/lib/level-presets.ts — the full 1-100 catalog as LEVEL_SPECS
 // (obstacles, decoys, rotation, move limits, par) plus LEVEL_DIFFICULTY.
-// Seeded + idempotent: rerun to regenerate identical output. Every level is
-// solver-verified (a subset of its pieces exactly covers all free cells).
+// Seeded + idempotent: rerun to regenerate identical output.
+//
+// The catalog is tuned for flow, not challenge: every level must have MANY
+// distinct solutions (see SOLUTION_FLOOR) — a one-solution board is a search,
+// not a puzzle. Boards are kept short by pre-filling a chunk of each board with
+// clustered obstacles, and almost every piece is rotatable so there are more
+// ways to make a piece fit. Difficulty arrives as occasional spikes (CHALLENGE)
+// rather than a constant ramp, and only those levels can be failed.
 //
 // Board pacing (see getBoardSize in lib/levels.ts): 4x4 = 1-7, 5x5 = 8-39,
-// 6x6 = 40-75, 7x7 = 76-100. Mechanics are layered in per the schedule below.
+// 6x6 = 40-75, 7x7 = 76-100.
 const fs = require('fs');
 const path = require('path');
 const OUT = path.join(__dirname, '..', 'lib', 'level-presets.ts');
@@ -18,7 +24,7 @@ function mulberry32(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-const rng = mulberry32(20260719);
+const rng = mulberry32(20260824);
 const pick = (arr) => arr[Math.floor(rng() * arr.length)];
 const randint = (a, b) => a + Math.floor(rng() * (b - a + 1));
 
@@ -66,7 +72,9 @@ function grow(grid, N, start, target, compact) {
 }
 
 // Partition the free (non-obstacle) cells of an NxN board into polyomino pieces.
-function tryPartition(N, sizes, compact, obstacles) {
+// Pieces are grown compactly (blobby rather than snaking) — chunky shapes are
+// easier to read at a glance and fit back together more ways.
+function tryPartition(N, sizes, obstacles) {
   const grid = Array(N * N).fill(0);
   for (const [r, c] of obstacles) grid[r * N + c] = 1;
   let empty = N * N - obstacles.length;
@@ -75,7 +83,7 @@ function tryPartition(N, sizes, compact, obstacles) {
     const flat = grid.indexOf(0); const start = [Math.floor(flat / N), flat % N];
     let target = Math.min(pick(sizes), empty);
     if (empty - target === 1) target = Math.min(target + 1, empty);
-    const cells = grow(grid, N, start, target, compact);
+    const cells = grow(grid, N, start, target, true);
     if (cells.length < 2) return null; // stranded single cell — bail, caller retries
     pieces.push(cells); empty -= cells.length;
   }
@@ -98,27 +106,48 @@ function orientations(preset) {
   for (let i = 0; i < 4; i++) { const k = JSON.stringify(cur); if (!seen.has(k)) { seen.add(k); out.push(cur); } cur = rotateCW(cur); }
   return out;
 }
-function isSolvable(presets, N, obstacles) {
+
+// Enumerates distinct SOLUTIONS — deduped by the resulting board partition, so
+// swapping two identical pieces isn't counted as a second way to solve it.
+// Stops at `cap` solutions or `NODE_BUDGET` search steps (a board that needs
+// more work than that to find `cap` ways is exactly the board we're rejecting).
+const NODE_BUDGET = 400000;
+function solutionStats(presets, N, obstacles, cap) {
   const occ = Array.from({ length: N }, () => Array(N).fill(false));
   for (const [r, c] of obstacles) occ[r][c] = true;
   const oris = presets.map(orientations);
   const used = Array(presets.length).fill(false);
+  const placed = [];
+  const seen = new Set();
+  let sizes = [];
+  let nodes = 0;
   const firstEmpty = () => { for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if (!occ[r][c]) return [r, c]; return null; };
-  function solve() {
-    const cell = firstEmpty(); if (!cell) return true; const [er, ec] = cell;
+  function walk() {
+    if (seen.size >= cap || nodes > NODE_BUDGET) return;
+    nodes++;
+    const cell = firstEmpty();
+    if (!cell) {
+      const key = placed.map((g) => g.join('|')).sort().join('/');
+      if (!seen.has(key)) { seen.add(key); sizes.push(placed.length); }
+      return;
+    }
+    const [er, ec] = cell;
     for (let i = 0; i < presets.length; i++) {
       if (used[i]) continue;
       for (const shape of oris[i]) for (const [pr, pc] of shape) {
         const ar = er - pr, ac = ec - pc;
         if (!shape.every(([dr, dc]) => { const r = ar + dr, c = ac + dc; return r >= 0 && r < N && c >= 0 && c < N && !occ[r][c]; })) continue;
-        shape.forEach(([dr, dc]) => { occ[ar + dr][ac + dc] = true; }); used[i] = true;
-        if (solve()) return true;
-        used[i] = false; shape.forEach(([dr, dc]) => { occ[ar + dr][ac + dc] = false; });
+        shape.forEach(([dr, dc]) => { occ[ar + dr][ac + dc] = true; });
+        used[i] = true; placed.push(shape.map(([dr, dc]) => (ar + dr) * N + (ac + dc)).sort((a, b) => a - b));
+        walk();
+        placed.pop(); used[i] = false; shape.forEach(([dr, dc]) => { occ[ar + dr][ac + dc] = false; });
+        if (seen.size >= cap || nodes > NODE_BUDGET) return;
       }
     }
-    return false;
   }
-  return solve();
+  walk();
+  // par = the most placements a clean solve can take, so any fumble-free win is 3 stars.
+  return { count: seen.size, par: sizes.length ? Math.max(...sizes) : 0 };
 }
 
 // ---------- per-level schedule ----------
@@ -128,83 +157,109 @@ function boardSizeFor(L) {
   if (L <= 75) return 6;
   return 7;
 }
-// Onboarding levels at the start of each new board size — kept gentle (no obstacles/limits).
-const EASE_IN = new Set([1, 2, 3, 8, 9, 10, 40, 41, 42, 43, 76, 77, 78, 79]);
-const HARD = new Set([7, 32, 39, 52, 63, 75, 89, 96, 100]);
-const SIZES = { 4: [2, 3, 4], 5: [3, 4, 5], 6: [4, 5, 6], 7: [4, 5, 6] };
+// Onboarding levels: the first levels of the run and of each new board size.
+const EASE_IN = new Set([1, 2, 3, 8, 9, 40, 41, 76, 77]);
+// Difficulty spikes — every 10th level, offset so none lands on a board-size
+// change. These are the ONLY levels with a move limit (i.e. the only failable ones).
+const CHALLENGE = new Set([15, 25, 35, 45, 55, 65, 75, 85, 95, 100]);
+// Piece sizes and how much board is left free after obstacles. Free area is
+// held to ~5-10 placements per level at every board size, so levels stay short.
+const SIZES = { 4: [2, 3], 5: [2, 3, 4], 6: [3, 4, 5], 7: [4, 5] };
+const TARGET_FREE = { 4: [12, 15], 5: [17, 21], 6: [24, 28], 7: [31, 35] };
+// Distinct ways to solve a board, required before a level is accepted.
+const SOLUTION_FLOOR = { easy: 20, medium: 10, hard: 4 };
+const SOLUTION_CAP = 40;
 
 function classify(L) {
   const N = boardSizeFor(L);
-  const diff = EASE_IN.has(L) ? 'easy' : HARD.has(L) ? 'hard' : 'medium';
-  const compact = diff === 'easy';
-  const rot = !(L <= 3 || (L >= 8 && L <= 10)); // rotation is standard once introduced
-  const mv = L >= 32 && !EASE_IN.has(L);         // move limits become frequent from L32
-  let obs = 0;
-  if (!EASE_IN.has(L)) {
-    if (L === 6 || L === 7) obs = randint(1, 2);
-    else if (L >= 17 && L <= 39) obs = randint(1, 3);
-    else if (L >= 44 && L <= 75) obs = randint(2, 4);
-    else if (L >= 80) obs = randint(3, 5);
-  }
-  let dec = 0;
-  if (L >= 24 && L <= 63) dec = 1;
-  else if (L >= 64 && L <= 89) dec = randint(1, 2);
-  else if (L >= 90) dec = 2;
-  return { N, diff, compact, rot, mv, obs, dec };
+  const ease = EASE_IN.has(L);
+  const challenge = CHALLENGE.has(L);
+  const diff = ease ? 'easy' : challenge ? 'hard' : 'medium';
+  const [freeLo, freeHi] = TARGET_FREE[N];
+  // L1-3 teach the basics on a clean, empty board.
+  const obs = L <= 3 ? 0 : N * N - randint(freeLo, freeHi);
+  const dec = ease ? 0 : challenge ? 2 : L >= 15 ? 1 : 0;
+  return { N, diff, rot: L > 3, mv: challenge, obs, dec, floor: SOLUTION_FLOOR[diff] };
 }
 
+// Obstacles are laid down as a few blobs rather than scattered singles: a blob
+// carves a clean region to fill, a lone hole just makes every piece awkward.
 function reserveObstacles(N, count) {
-  const set = new Set();
-  while (set.size < count) set.add(randint(0, N * N - 1));
-  return [...set].map((k) => [Math.floor(k / N), k % N]);
+  if (count <= 0) return [];
+  const grid = Array(N * N).fill(0);
+  const out = [];
+  while (out.length < count) {
+    const free = [];
+    for (let k = 0; k < N * N; k++) if (!grid[k]) free.push(k);
+    if (!free.length) break;
+    const seed = pick(free);
+    const blob = grow(grid, N, [Math.floor(seed / N), seed % N], Math.min(randint(2, 4), count - out.length), true);
+    for (const cell of blob) out.push(cell);
+  }
+  return out.slice(0, count);
 }
 
-function applyRotations(pieces, N) {
+// Nearly every piece can be turned — rotation is freedom to make a piece fit,
+// not a chore, so most pieces are also handed over the right way up.
+function applyRotations(pieces) {
   let any = false;
   for (const p of pieces) {
-    const rotable = pickRotation(p.cells);
-    if (rotable && rng() < 0.55) { p.rotatable = true; p.initialRotation = rotable; any = true; }
+    const turn = pickRotation(p.cells);
+    if (!turn || rng() > 0.9) continue;
+    p.rotatable = true;
+    p.initialRotation = rng() < 0.35 ? turn : 0;
+    any = true;
   }
-  if (!any) { // guarantee at least one turnable piece on a rotation level
-    for (const p of pieces) { const r = pickRotation(p.cells); if (r) { p.rotatable = true; p.initialRotation = r; break; } }
+  if (!any) { // guarantee at least one turnable piece
+    for (const p of pieces) { const turn = pickRotation(p.cells); if (turn) { p.rotatable = true; p.initialRotation = 0; break; } }
   }
 }
 
 function buildLevel(L) {
   const cfg = classify(L);
   const { N } = cfg;
-  for (let attempt = 0; attempt < 400; attempt++) {
+  let best = null;
+  for (let attempt = 0; attempt < 600; attempt++) {
     const obstacles = reserveObstacles(N, cfg.obs);
     let raw = null;
-    for (let a = 0; a < 60 && !raw; a++) raw = tryPartition(N, SIZES[N], cfg.compact, obstacles);
+    for (let a = 0; a < 60 && !raw; a++) raw = tryPartition(N, SIZES[N], obstacles);
     if (!raw) continue;
     const pieces = raw.map((cells) => ({ cells: normalize(cells), rotatable: false, initialRotation: 0 }));
-    if (cfg.rot) applyRotations(pieces, N);
-    const par = pieces.length;
+    if (cfg.rot) applyRotations(pieces);
     // Decoys: extra plausible pieces the player must recognise as unneeded.
     for (let d = 0; d < cfg.dec; d++) {
       const decoy = { cells: randomPiece(N, SIZES[N]), rotatable: false, initialRotation: 0 };
-      if (cfg.rot) { const r = pickRotation(decoy.cells); if (r && rng() < 0.6) { decoy.rotatable = true; decoy.initialRotation = r; } }
+      if (cfg.rot) { const turn = pickRotation(decoy.cells); if (turn) { decoy.rotatable = true; decoy.initialRotation = rng() < 0.35 ? turn : 0; } }
       pieces.push(decoy);
     }
     // Shuffle so decoys don't sit predictably at the end of the tray.
     for (let i = pieces.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [pieces[i], pieces[j]] = [pieces[j], pieces[i]]; }
-    if (!isSolvable(pieces, N, obstacles)) continue;
-    const moveLimit = cfg.mv ? par + Math.max(2, Math.round(par * 0.4)) : undefined;
-    return { pieces, obstacles, par, moveLimit, diff: cfg.diff };
+    const { count, par } = solutionStats(pieces, N, obstacles, SOLUTION_CAP);
+    if (count === 0) continue;
+    const cand = { pieces, obstacles, par, diff: cfg.diff, count };
+    if (!best || count > best.count) best = cand;
+    if (count >= cfg.floor) break;
   }
-  throw new Error(`level ${L}: could not generate a valid board`);
+  if (!best) throw new Error(`level ${L}: could not generate a valid board`);
+  // Only challenge levels can be failed; the budget still leaves room to undo.
+  best.moveLimit = cfg.mv ? best.par + Math.max(4, Math.round(best.par * 0.6)) : undefined;
+  return best;
 }
 
 // ---------- emit ----------
 const fmt = (cells) => '[' + cells.map(([r, c]) => `[${r}, ${c}]`).join(', ') + ']';
 const specLines = [];
 const diffLines = [];
-const stats = { easy: 0, medium: 0, hard: 0, obstacles: 0, decoys: 0, moveLimits: 0, rotation: 0 };
+const counts = [];
+const pieceCounts = [];
+const stats = { easy: 0, medium: 0, hard: 0, obstacles: 0, decoys: 0, moveLimits: 0, rotation: 0, belowFloor: 0 };
 
 for (let L = 1; L <= 100; L++) {
-  const { pieces, obstacles, par, moveLimit, diff } = buildLevel(L);
+  const { pieces, obstacles, par, moveLimit, diff, count } = buildLevel(L);
   stats[diff]++;
+  counts.push(count);
+  pieceCounts.push(pieces.length);
+  if (count < SOLUTION_FLOOR[diff]) { stats.belowFloor++; console.log(`  note: level ${L} (${diff}) settled at ${count} solutions, floor ${SOLUTION_FLOOR[diff]}`); }
   if (obstacles.length) stats.obstacles++;
   if (pieces.length > par) stats.decoys++;
   if (moveLimit != null) stats.moveLimits++;
@@ -227,8 +282,9 @@ const out = `import type { Difficulty, LevelSpec } from './levels';
 
 // Full level catalog — generated + solver-verified by scripts/build-presets.js
 // (seeded, idempotent; rerun to regenerate). Board sizes 4x4/5x5/6x6/7x7 by
-// level (see getBoardSize). Mechanics layer in over the run: rotation, then
-// obstacles, then decoy pieces, then frequent move limits from L32.
+// level (see getBoardSize). Every level has many distinct solutions; obstacles
+// pre-fill part of each board to keep levels short, and only the 'hard' spike
+// levels carry a move limit.
 export const LEVEL_DIFFICULTY: Record<number, Difficulty> = {
 ${diffLines.join('\n')}
 };
@@ -238,5 +294,8 @@ ${specLines.join('\n')}
 };
 `;
 fs.writeFileSync(OUT, out);
+const sorted = [...counts].sort((a, b) => a - b);
 console.log('wrote', OUT);
 console.log('stats:', JSON.stringify(stats));
+console.log(`solutions: min ${sorted[0]}, median ${sorted[50]}, capped-at-${SOLUTION_CAP} ${counts.filter((c) => c >= SOLUTION_CAP).length}`);
+console.log(`pieces per level: min ${Math.min(...pieceCounts)}, max ${Math.max(...pieceCounts)}, avg ${(pieceCounts.reduce((a, b) => a + b, 0) / 100).toFixed(1)}`);
