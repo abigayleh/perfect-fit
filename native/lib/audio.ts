@@ -3,8 +3,12 @@ import type { Settings } from './settings';
 
 // App-wide audio: a looping music track and a one-shot click SFX.
 // Players are created once; `applyAudioSettings` keeps them in sync with the toggles.
+// The click SFX uses a small round-robin pool so rapid taps never land on a
+// player that is still finishing (or still rewinding) from the previous tap.
+const CLICK_VOICES = 4;
 let music: AudioPlayer | null = null;
-let click: AudioPlayer | null = null;
+let clicks: AudioPlayer[] = [];
+let clickVoice = 0;
 let soundOn = true;
 let musicOn = false;
 
@@ -15,8 +19,11 @@ export async function initAudio() {
     music = createAudioPlayer(require('../assets/audio/bgm.mp3'));
     music.loop = true;
     music.volume = 0.4;
-    click = createAudioPlayer(require('../assets/audio/click.mp3'));
-    click.volume = 0.6;
+    clicks = Array.from({ length: CLICK_VOICES }, () => {
+      const player = createAudioPlayer(require('../assets/audio/click.mp3'));
+      player.volume = 0.6;
+      return player;
+    });
   } catch {}
 }
 
@@ -29,9 +36,11 @@ export function applyAudioSettings(s: Settings) {
 }
 
 export function playClick() {
-  if (!soundOn || !click) return;
-  click.seekTo(0).catch(() => {});
-  click.play();
+  if (!soundOn || clicks.length === 0) return;
+  const player = clicks[clickVoice];
+  clickVoice = (clickVoice + 1) % clicks.length;
+  // seekTo is async — playing before it resolves silently no-ops on a finished player.
+  player.seekTo(0).then(() => player.play()).catch(() => {});
 }
 
 // Background/foreground lifecycle — resuming respects the music toggle.
