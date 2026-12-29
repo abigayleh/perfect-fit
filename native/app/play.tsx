@@ -11,6 +11,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Icon from '../components/Icon';
+import ObstacleBlocks from '../components/ObstacleBlocks';
 import Tile from '../components/Tile';
 import WoodButton from '../components/WoodButton';
 import {
@@ -30,6 +31,12 @@ const TRAY_GAP = 6;
 const BOARD_PADDING = 24;
 const TILE_INSET = 6; // visual gap; hit-testing stays on the cellSize grid
 const DRAG_SHADOW = '0px 12px 18px rgba(30,16,4,0.45)'; // lift shadow under a dragged piece
+
+// Tray slot sized to a piece's largest rotation, so rotating never resizes it.
+function trayBox(cells: ShapeCells) {
+  const b = getMaxRotatedBounds(cells);
+  return { w: b.width * TRAY_CELL + (b.width - 1) * TRAY_GAP, h: b.height * TRAY_CELL + (b.height - 1) * TRAY_GAP };
+}
 
 function fmtTime(ms: number): string {
   const s = Math.floor(ms / 1000);
@@ -366,6 +373,11 @@ export default function PlayScreen() {
   }
 
   const tileInner = cellSize - TILE_INSET;
+  // Tray height is pinned to the level's tallest piece so it never shrinks as pieces leave.
+  const trayMinH = useMemo(
+    () => Math.max(96, ...levelPieces.map(p => trayBox(p.shape.cells).h + 16 + 28)),
+    [levelPieces],
+  );
 
   return (
     <LinearGradient colors={COLORS.boardBg} style={styles.gradient}>
@@ -406,12 +418,12 @@ export default function PlayScreen() {
                         <View key={rIdx} style={styles.boardRow}>
                           {row.map((cell, cIdx) => (
                             <View key={cIdx} style={{ width: cellSize, height: cellSize, alignItems: 'center', justifyContent: 'center' }}>
-                              {/* Obstacles are pre-placed wood (truthy cell) so they blend into the final merge. */}
-                              <Tile size={tileInner} radius={11} variant={cell ? 'filled' : 'empty'} />
+                              {!isObstacle(cell) && <Tile size={tileInner} radius={11} variant={cell ? 'filled' : 'empty'} />}
                             </View>
                           ))}
                         </View>
                       ))}
+                      <ObstacleBlocks board={safeBoard} cellSize={cellSize} inset={TILE_INSET} radius={11} />
                     </Animated.View>
 
                     {/* Ghost: soft shadow of the piece on the target cells */}
@@ -453,15 +465,13 @@ export default function PlayScreen() {
             <GHScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.trayScroll}
+              contentContainerStyle={[styles.trayScroll, { minHeight: trayMinH }]}
               scrollEnabled={scrollEnabled}
               style={styles.trayWell}
             >
               {tray.map(piece => {
                 const bounds = getShapeBounds(piece.shape);
-                const maxB = getMaxRotatedBounds(piece.shape.cells);
-                const containerW = maxB.width * TRAY_CELL + (maxB.width - 1) * TRAY_GAP;
-                const containerH = maxB.height * TRAY_CELL + (maxB.height - 1) * TRAY_GAP;
+                const { w: containerW, h: containerH } = trayBox(piece.shape.cells);
                 const pieceW = bounds.width * TRAY_CELL + (bounds.width - 1) * TRAY_GAP;
                 const pieceH = bounds.height * TRAY_CELL + (bounds.height - 1) * TRAY_GAP;
                 const isDragged = dragPiece?.id === piece.id;
@@ -636,7 +646,7 @@ const styles = StyleSheet.create({
 
   trayFrame: { padding: 14, borderRadius: 24, backgroundColor: COLORS.frame[0], ...frameShadow },
   trayWell: { borderRadius: 15, backgroundColor: 'rgba(36,20,7,0.32)', boxShadow: INSET_SHADOW },
-  trayScroll: { paddingHorizontal: 12, paddingVertical: 14, gap: 16, alignItems: 'center', minHeight: 96 },
+  trayScroll: { paddingHorizontal: 12, paddingVertical: 14, gap: 16, alignItems: 'center' },
   trayItem: { borderRadius: 10, justifyContent: 'center', alignItems: 'center', padding: 8 },
   rotateBadge: { position: 'absolute', inset: 0, justifyContent: 'center', alignItems: 'center' },
 

@@ -62,6 +62,9 @@ Drag/drop hover+placement geometry is pure in `native/lib/drag-geometry.ts` (`co
 `anchorFor` and the drag overlay worklet must stay in lockstep with it. Change the math here, not
 inline, so the green preview / floating block / actual drop can't diverge.
 
+Obstacles don't render as `Tile`s: `components/ObstacleBlocks.tsx` draws them as fused solid wood
+(geometry in `lib/obstacle-geometry.ts`) so players can tell fixed cells from movable pieces.
+
 ## Codebase Exploration & Knowledge Sharing
 
 Before starting non-trivial work, especially in an unfamiliar part of the codebase, explore first:
