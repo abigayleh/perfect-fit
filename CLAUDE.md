@@ -65,6 +65,9 @@ inline, so the green preview / floating block / actual drop can't diverge.
 Obstacles don't render as `Tile`s: `components/ObstacleBlocks.tsx` draws them as fused solid wood
 (geometry in `lib/obstacle-geometry.ts`) so players can tell fixed cells from movable pieces.
 
+App Store review prompt: all rules (3 stars, level 3+, 2+ open days, once per `app.json` version) live in
+`native/lib/review-prompt.ts`; fired from `play.tsx`'s Level Complete effect, open days counted in `_layout.tsx`.
+
 ## Codebase Exploration & Knowledge Sharing
 
 Before starting non-trivial work, especially in an unfamiliar part of the codebase, explore first:

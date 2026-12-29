@@ -22,6 +22,7 @@ import {
 } from '../lib/levels';
 import { computeAnchor } from '../lib/drag-geometry';
 import { MAX_LEVEL, markLevelCompleted, recordStars } from '../lib/progress';
+import { maybeRequestReview } from '../lib/review-prompt';
 import { playClick } from '../lib/audio';
 import { getSettings } from '../lib/settings';
 import { COLORS, FONTS, FRAME_SHADOW, INSET_SHADOW, TILE_SHADOW } from '../lib/theme';
@@ -305,6 +306,9 @@ export default function PlayScreen() {
     if (!showComplete) return;
     overlay.value = withTiming(1, { duration: 250 });
     pop.value = withTiming(1, { duration: 750 });
+    // Ask for a review once the stars have popped in (gated in lib/review-prompt).
+    const t = setTimeout(() => void maybeRequestReview(levelRef.current, earnedStars), 1000);
+    return () => clearTimeout(t);
   }, [showComplete]);
 
   useEffect(() => {

@@ -7,6 +7,7 @@ import { AppState, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { initAudio, applyAudioSettings, pauseMusic, resumeMusic } from '../lib/audio';
+import { recordOpenDay } from '../lib/review-prompt';
 import { getSettings } from '../lib/settings';
 import { COLORS } from '../lib/theme';
 
@@ -17,8 +18,9 @@ export default function RootLayout() {
 
   useEffect(() => {
     void initAudio().then(() => getSettings().then(applyAudioSettings));
+    void recordOpenDay();
     const sub = AppState.addEventListener('change', s => {
-      if (s === 'active') resumeMusic();
+      if (s === 'active') { resumeMusic(); void recordOpenDay(); }
       else pauseMusic();
     });
     return () => sub.remove();
